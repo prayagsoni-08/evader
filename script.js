@@ -96,6 +96,8 @@ const createScreen = document.getElementById("create-screen");
 const joinScreen = document.getElementById("join-screen");
 const ALL_SCREENS = [crewScreen, modeScreen, sideScreen, createScreen, joinScreen, lobbyScreen, gameScreen, playScreen, document.getElementById("victory-screen")];
 function showScreen(target) {
+  const openLeaveDialog = document.getElementById("leave-dialog");
+  if (openLeaveDialog?.open) openLeaveDialog.close(); // never leave a modal hanging over a different screen
   ALL_SCREENS.forEach((screen) => { screen.hidden = screen !== target; });
   landingScreen.hidden = target !== landingScreen;
   window.scrollTo(0, 0);
@@ -111,10 +113,15 @@ document.querySelectorAll("[data-back]").forEach((btn) => btn.addEventListener("
 const nameInput = document.getElementById("player-name");
 let playerName = "";
 try { playerName = localStorage.getItem("evader-player-name") || ""; } catch { /* storage unavailable */ }
-function cleanName(value) { return String(value || "").replace(/[^\p{L}\p{N} _.-]/gu, "").trim().slice(0, 16); }
+function cleanName(value) {
+  const kept = String(value || "").replace(/[^\p{L}\p{M}\p{N} _.-]/gu, "").trim();
+  return Array.from(kept).slice(0, 16).join("").trim(); // by code point, so emoji/combined letters aren't cut in half
+}
+// A real name needs at least two letters or numbers (".." or "__" used to pass).
+function nameIsValid(value) { return (cleanName(value).match(/[\p{L}\p{N}]/gu) || []).length >= 2; }
 nameInput.value = cleanName(playerName);
 function syncName() {
-  const ok = cleanName(nameInput.value).length >= 2;
+  const ok = nameIsValid(nameInput.value);
   continueButton.classList.toggle("is-inactive", !ok);
   if (ok) crewStatus.textContent = "";
 }
@@ -124,7 +131,7 @@ syncName();
 playButton.addEventListener("click", () => { showScreen(crewScreen); nameInput.focus(); });
 document.getElementById("back-to-home").addEventListener("click", (event) => { event.preventDefault(); showScreen(landingScreen); playButton.focus(); });
 continueButton.addEventListener("click", () => {
-  if (cleanName(nameInput.value).length < 2) {
+  if (!nameIsValid(nameInput.value)) {
     crewStatus.textContent = "Enter a name with at least 2 letters or numbers.";
     nameInput.focus();
     return;
@@ -176,7 +183,10 @@ function showBriefing() {
   const beginButton = document.getElementById("begin-operation");
   beginButton.disabled = crewChoices.mode === "multiplayer" && !isRoomHost;
   beginButton.innerHTML = crewChoices.mode === "multiplayer" && !isRoomHost ? "Waiting for host" : "Begin operation";
-  document.getElementById("back-to-crew").focus();
+  // Once a room has started there is no way back to the lobby, so don't offer one (it used to strand the host).
+  const backButton = document.getElementById("back-to-crew");
+  backButton.hidden = crewChoices.mode === "multiplayer";
+  (crewChoices.mode === "multiplayer" ? beginButton : backButton).focus();
 }
 
 // ---------- Online rooms ----------
@@ -186,13 +196,18 @@ function showBriefing() {
 const ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 let lobbyChannel = null, lobbyReady = null, lobbyRefreshPromise = null, hostRoomInfo = null, roomChannelKey = "", roomJoinedAt = "", selectedRoom = null;
 
+function requireSecureCrypto() {
+  if (!window.crypto?.subtle) throw new Error("Password rooms need a secure connection (https or localhost).");
+}
 async function deriveRoomSecret(salt, purpose, password) {
+  requireSecureCrypto();
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
   const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: encoder.encode(`${purpose}:${salt}`), iterations: 210000 }, key, 256);
   return Array.from(new Uint8Array(bits), (value) => value.toString(16).padStart(2, "0")).join("");
 }
 async function legacyRoomSecret(salt, purpose, password) {
+  requireSecureCrypto();
   const text = new TextEncoder().encode(`${salt}:${purpose === "check" ? "check" : "chan"}:${password}`);
   const bits = await crypto.subtle.digest("SHA-256", text);
   return Array.from(new Uint8Array(bits), (value) => value.toString(16).padStart(2, "0")).join("");
@@ -372,11 +387,14 @@ const byJoinTime = (a, b) => String(a.joinedAt).localeCompare(String(b.joinedAt)
 function computeSlots() {
   const out = { crew: Array(roomConfig.crewCount).fill(null), police: Array(roomConfig.policeCount).fill(null) };
   const later = [];
+  // Only the two real roles are accepted; anything else (e.g. "__proto__", "toString") used to resolve to a
+  // non-array on `out` and throw for every player in the room.
+  const listFor = (role) => (role === "crew" || role === "police" ? out[role] : null);
   currentRoomPlayers().sort(byJoinTime).forEach((p) => {
-    const list = out[p.role]; if (!list) return;
+    const list = listFor(p.role); if (!list) return;
     if (Number.isInteger(p.slot) && p.slot >= 0 && p.slot < list.length && !list[p.slot]) list[p.slot] = p; else later.push(p);
   });
-  later.forEach((p) => { const list = out[p.role]; const i = list ? list.indexOf(null) : -1; if (i >= 0) list[i] = p; });
+  later.forEach((p) => { const list = listFor(p.role); const i = list ? list.indexOf(null) : -1; if (i >= 0) list[i] = p; });
   return out;
 }
 function slotNameOf(playerId) { return cleanName(currentRoomPlayers().find((p) => p.playerId === playerId)?.name) || "Player"; }
@@ -406,6 +424,9 @@ function resetRoomUI() {
   const startButton = document.getElementById("start-room"); startButton.textContent = "Start game"; startButton.disabled = true;
   document.getElementById("room-player-status").textContent = ""; roomStatus.textContent = "";
   document.getElementById("join-selected").hidden = true;
+  // Forget the old match entirely, otherwise the next room inherits it and a host bot keeps playing/broadcasting it.
+  clearComputerTimer(); clearTurnWatchdog();
+  boardState = undefined; boardRevision = 0; pendingMoveProposal = null; consecutiveSkips = 0;
 }
 async function leaveRoom() {
   const channel = activeRoomChannel; activeRoomChannel = null;
@@ -475,6 +496,26 @@ function renderSlots() {
   action.disabled = !lobbySel; action.classList.toggle("danger", lobbySel?.type === "kick");
   action.textContent = !lobbySel ? (isRoomHost ? "Tap a slot" : "Tap an open slot") : lobbySel.type === "move" ? "Confirm move" : `Kick ${slotNameOf(lobbySel.playerId)}`;
 }
+// Host-only. Someone who joined at the same instant as another player (or announced a bogus role) can end up
+// connected but with no slot: invisible in the lobby and impossible to kick by hand. Give them a moment to settle,
+// then remove anyone who is still unseated.
+let unseatedTimer = null;
+const kickedIds = new Set();
+function removeUnseatedPlayers(slots, players) {
+  const seated = new Set([...slots.crew, ...slots.police].filter(Boolean).map((p) => p.playerId));
+  const stray = players.filter((p) => p.playerId !== roomPlayerId && !seated.has(p.playerId));
+  window.clearTimeout(unseatedTimer);
+  if (!stray.length) return;
+  unseatedTimer = window.setTimeout(() => {
+    if (!isRoomHost || roomStarted || !roomConfig) return;
+    const now = computeSlots();
+    const nowSeated = new Set([...now.crew, ...now.police].filter(Boolean).map((p) => p.playerId));
+    currentRoomPlayers().filter((p) => p.playerId !== roomPlayerId && !nowSeated.has(p.playerId) && !kickedIds.has(p.playerId)).forEach((p) => {
+      kickedIds.add(p.playerId);
+      broadcastRoom("kick", { targetId: p.playerId }).catch(() => {});
+    });
+  }, 2000);
+}
 function updateRoomPresence() {
   if (!roomConfig) return;
   const players = currentRoomPlayers();
@@ -483,10 +524,12 @@ function updateRoomPresence() {
   renderSlots();
   const host = players.find((p) => p.host);
   document.getElementById("lobby-host").textContent = `${(cleanName(host?.name) || "Host").toUpperCase()}'S ROOM`;
-  const crewN = players.filter((p) => p.role === "crew").length, policeN = players.filter((p) => p.role === "police").length;
+  const seatedSlots = computeSlots();
   document.getElementById("room-player-status").textContent = `${players.length}/${roomConfig.totalPlayers} connected`;
   if (isRoomHost) {
-    const full = crewN === roomConfig.crewCount && policeN === roomConfig.policeCount;
+    // "Full" means every slot is really occupied, not that the raw role counts happen to match.
+    const full = seatedSlots.crew.every(Boolean) && seatedSlots.police.every(Boolean);
+    if (!roomStarted) removeUnseatedPlayers(seatedSlots, players);
     const startButton = document.getElementById("start-room");
     startButton.disabled = !full || roomStarted;
     startButton.textContent = roomStarted ? "Room started" : "Start game";
@@ -498,6 +541,10 @@ function updateRoomPresence() {
     const beginButton = document.getElementById("begin-operation");
     beginButton.disabled = !isRoomHost || !roomStarted || operationStarted;
     beginButton.textContent = !isRoomHost ? "Waiting for host" : operationStarted ? "Operation started" : "Begin operation";
+  }
+  if (isRoomHost && boardState?.eliminationPending && !boardState.winner && !isOwnerConnected(boardState.eliminationPending.owner)) {
+    resolveAbandonedElimination();
+    return;
   }
   if (boardState && !boardState.winner && activeRoomChannel) {
     renderLiveBoard();
@@ -619,7 +666,8 @@ async function connectToRoom(code, host) {
 }
 
 document.getElementById("back-to-crew").addEventListener("click", () => {
-  if (crewChoices.mode === "multiplayer" && activeRoomChannel) showScreen(lobbyScreen); else showScreen(sideScreen);
+  if (crewChoices.mode === "multiplayer") return; // button is hidden in multiplayer; belt and braces
+  showScreen(sideScreen);
 });
 document.getElementById("begin-operation").addEventListener("click", async () => {
   if (crewChoices.mode === "multiplayer" && (!isRoomHost || !activeRoomChannel || !roomStarted || operationStarted)) return;
@@ -639,7 +687,26 @@ let boardRevision = 0;
 let pendingMoveProposal = null;
 let computerTimer = null;
 function clearComputerTimer() { if (computerTimer) { window.clearTimeout(computerTimer); computerTimer = null; } }
-function scheduleComputerMove() { clearComputerTimer(); computerTimer = window.setTimeout(makeComputerMove, 300); }
+function scheduleComputerMove() { clearComputerTimer(); computerTimer = window.setTimeout(() => makeComputerMove(), 300); }
+
+// Host-only turn timer: a connected-but-idle player can no longer freeze the room.
+const TURN_SECONDS = 45;
+let turnWatchdog = null, turnWatchdogKey = "";
+function clearTurnWatchdog() { window.clearTimeout(turnWatchdog); turnWatchdog = null; turnWatchdogKey = ""; }
+function turnKey() { return `${boardState.activeSide}:${boardState.actedIds.size}:${boardState.eliminationPending?.crewId || ""}`; }
+function armTurnWatchdog() {
+  if (crewChoices.mode !== "multiplayer" || !isRoomHost || !activeRoomChannel || !boardState || boardState.winner) { clearTurnWatchdog(); return; }
+  const key = turnKey();
+  if (key === turnWatchdogKey) return; // already counting down for this exact turn
+  clearTurnWatchdog(); turnWatchdogKey = key;
+  turnWatchdog = window.setTimeout(() => {
+    if (!boardState || boardState.winner || !isRoomHost || !activeRoomChannel || turnKey() !== key) return;
+    turnWatchdogKey = "";
+    if (boardState.eliminationPending) { resolveAbandonedElimination(); return; }
+    setGameMessage("A player ran out of time, so a bot made their move.");
+    makeComputerMove(true);
+  }, TURN_SECONDS * 1000);
+}
 const perimeter = (size) => [
   ...Array.from({ length: size }, (_, col) => ({ row: 0, col })),
   ...Array.from({ length: size - 1 }, (_, i) => ({ row: i + 1, col: size - 1 })),
@@ -685,7 +752,10 @@ function freshBoardState() {
   };
   const door = randomDoor(size, taken); taken.add(door.row + "," + door.col);
   const crewRoster = rosterFor("crew", crewN), policeRoster = rosterFor("police", policeN);
-  const crew = crewRoster.map((r, i) => ({ ...randCell(), id: `crew-${i + 1}`, num: i + 1, ...r, captured: false, escaped: false }));
+  // Crew never start next to the exit; police are still kept 4+ squares from every crew member below.
+  const minDoorDistance = Math.ceil(size / 2);
+  const farFromDoor = (row, col) => Math.abs(door.row - row) + Math.abs(door.col - col) >= minDoorDistance;
+  const crew = crewRoster.map((r, i) => ({ ...randCell(farFromDoor), id: `crew-${i + 1}`, num: i + 1, ...r, captured: false, escaped: false }));
   const police = policeRoster.map((r, i) => ({ ...randCell((row, col) => crew.every((c) => Math.abs(c.row - row) + Math.abs(c.col - col) >= 4)), id: `police-${i + 1}`, num: i + 1, ...r, captured: false, barricadesUsed: 0, eliminatedBy: null }));
   const cash = Array.from({ length: 1 + rnd(2) }, () => randCell((row, col) => row > 0 && col > 0 && row < size - 1 && col < size - 1));
   return { size, crew, police, cash, door, walls: new Set(), activeSide: "crew", phaseIds: [], actedIds: new Set(), selectedId: null, barricadeMode: false, barricadeAnchor: null, eliminationPending: null, winner: null };
@@ -753,9 +823,21 @@ function pathExists(from, to) {
 }
 function selectedHumanSide() { return crewChoices.role || "crew"; }
 function isOwnerConnected(ownerId) { return Boolean(ownerId) && currentRoomPlayers().some((player) => player.playerId === ownerId); }
+// Host-only: the player who had to pick a target left (or timed out), so pick for them and carry on.
+function resolveAbandonedElimination() {
+  const pending = boardState?.eliminationPending;
+  if (!pending || !isRoomHost || boardState.winner) return;
+  const officers = boardState.police.filter((officer) => !officer.captured);
+  const victim = officers[rnd(officers.length)];
+  boardState.eliminationPending = null;
+  if (victim) { victim.captured = true; victim.eliminatedBy = pending.crewId; }
+  setGameMessage(victim ? `Police ${victim.num} was eliminated automatically.` : "The elimination was skipped.");
+  if (declareWinnerIfOver()) { broadcastBoardSnapshot(); renderLiveBoard(); showVictoryScreen(); return; }
+  advanceAfterAction();
+}
 function isComputerTurn() {
   if (crewChoices.mode === "single-player") return boardState.activeSide !== selectedHumanSide();
-  if (crewChoices.mode === "multiplayer" && isRoomHost && activeRoomChannel && boardState) {
+  if (crewChoices.mode === "multiplayer" && isRoomHost && activeRoomChannel && boardState && !boardState.eliminationPending) {
     const next = nextActingPiece();
     return Boolean(next && !isOwnerConnected(next.owner));
   }
@@ -817,6 +899,7 @@ function renderLiveBoard() {
   document.querySelector(".wall-tray-label").textContent = `BARRICADES LEFT\n${remaining}/10`;
   tray.classList.toggle("is-off", !canBuildWall());
   playScreen.classList.toggle("game-over", Boolean(boardState.winner));
+  armTurnWatchdog();
 }
 function renderRoster() {
   const mySide = selectedHumanSide(), box = document.getElementById("roster");
@@ -1065,8 +1148,16 @@ function movePiece(piece, side, destination) {
       piece.escaped = true;
       const targetPolice = boardState.police.find((officer) => !officer.captured);
       if (crewChoices.mode === "multiplayer" && targetPolice && sidePieces("crew").length > 0) {
-        boardState.eliminationPending = { crewId: piece.id, owner: piece.owner };
-        setGameMessage(piece.owner === roomPlayerId ? "Heist successful! Click the police officer you want to eliminate." : `Crew ${piece.num} escaped. Waiting for them to choose a police target.`);
+        if (isOwnerConnected(piece.owner)) {
+          boardState.eliminationPending = { crewId: piece.id, owner: piece.owner };
+          setGameMessage(piece.owner === roomPlayerId ? "Heist successful! Click the police officer you want to eliminate." : `Crew ${piece.num} escaped. Waiting for them to choose a police target.`);
+        } else {
+          // Bot-controlled or disconnected crew: nobody could click, so pick a target automatically.
+          const live = boardState.police.filter((officer) => !officer.captured);
+          const victim = live[rnd(live.length)];
+          victim.captured = true; victim.eliminatedBy = piece.id;
+          setGameMessage(`Crew ${piece.num} escaped and eliminated Police ${victim.num}.`);
+        }
       } else setGameMessage(crewChoices.mode === "multiplayer" ? `Crew ${piece.num} escaped through the door.` : "The crew escaped through the door!");
     }
   }
@@ -1099,8 +1190,7 @@ function showVictoryScreen() {
   const replayButton = document.getElementById("play-again");
   replayButton.disabled = crewChoices.mode === "multiplayer";
   replayButton.textContent = replayButton.disabled ? "Room cannot restart" : "Play again";
-  playScreen.hidden = true;
-  document.getElementById("victory-screen").hidden = false;
+  showScreen(document.getElementById("victory-screen")); // hides every other screen and closes any open dialog
   document.getElementById("play-again").focus();
   window.scrollTo(0, 0);
 }
@@ -1118,9 +1208,13 @@ function advanceAfterAction() {
   else beginTeamPhase(oldSide === "crew" ? "police" : "crew");
   broadcastBoardSnapshot();
 }
-function makeComputerMove() {
-  if (boardState.winner || !isComputerTurn()) return;
-  const unacted = boardState.phaseIds.filter((id) => sidePieces(boardState.activeSide).some((p) => p.id === id) && !boardState.actedIds.has(id));
+function makeComputerMove(force = false) {
+  if (!boardState || boardState.winner || (!force && !isComputerTurn())) return;
+  // Single player: don't let the CPU play while the "leave match?" dialog is covering the board.
+  if (crewChoices.mode === "single-player" && document.getElementById("leave-dialog").open) { scheduleComputerMove(); return; }
+  // Only ever move the piece whose turn it is, so a bot can't move a connected human's piece.
+  const acting = nextActingPiece();
+  const unacted = acting ? [acting.id] : [];
   const candidates = unacted.flatMap((id) => { const piece = sidePieces(boardState.activeSide).find((p) => p.id === id); return legalMoves(piece, boardState.activeSide).map((move) => ({ piece, move })); });
   if (!candidates.length) { unacted.forEach((id) => boardState.actedIds.add(id)); skipUnavailableActions(); return; }
   const side = boardState.activeSide;
@@ -1188,7 +1282,8 @@ document.getElementById("play-again").addEventListener("click", () => {
 document.getElementById("victory-home").addEventListener("click", goHome);
 
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState !== "visible") return;
+  if (document.visibilityState !== "visible") { bgMusic.pause(); return; }
+  startMusic();
   if (!joinScreen.hidden && !hostRoomInfo) {
     refreshLobby().then(() => renderLiveRooms()).catch((error) => { document.getElementById("join-status").textContent = error.message; });
   }
