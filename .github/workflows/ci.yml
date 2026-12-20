@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Syntax and unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Check JavaScript syntax
+        run: |
+          node --input-type=module --check < script.js
+          for file in src/*.mjs; do
+            node --check "$file"
+          done
+          for file in audio.js supabase-config.js; do
+            if [ -f "$file" ]; then node --check "$file"; fi
+          done
+      - name: Run regression tests
+        run: node --test tests/*.test.cjs
