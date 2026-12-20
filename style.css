@@ -294,7 +294,7 @@ html[data-sound="on"] .sound-toggle { border-color: var(--red); color: var(--red
 /* ---------- Choose your side ---------- */
 .crew-screen {
   min-height: 100svh;
-  background: var(--ink) url("assets/money-heist-crew.jpg") center top / cover no-repeat;
+  background: var(--ink) url("assets/page2.jpg") center top / cover no-repeat;
 }
 .crew-panel {
   display: flex;
@@ -457,7 +457,7 @@ html[data-sound="on"] .sound-toggle { border-color: var(--red); color: var(--red
   display: flex;
   flex-direction: column;
   min-height: 100svh;
-  background: var(--ink) url("assets/money-heist-crew.jpg") center top / cover no-repeat;
+  background: var(--ink) url("assets/page2.jpg") center top / cover no-repeat;
 }
 .briefing-layout { flex: 1; display: flex; }
 .mission-panel {
