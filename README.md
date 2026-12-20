@@ -39,7 +39,7 @@ flowchart LR
     RT <--> Peer[Other players]
 ```
 
-The multiplayer implementation uses a participating browser as the room coordinator rather than a dedicated authoritative game server. Players exchange proposed and canonical board snapshots; the host checks turn ownership, revision numbers and snapshot structure before advancing the shared revision.
+The multiplayer implementation uses a participating browser as the room coordinator rather than a dedicated authoritative game server. Players exchange proposed and canonical board snapshots; the host checks turn ownership, revision numbers, board invariants and proposed move transitions before advancing the shared revision. Illegal movement, unexpected ownership changes and unrelated piece mutations are rejected.
 
 ## Run locally
 
@@ -87,14 +87,18 @@ evader/
 4. Check that both players see the same board after each turn.
 5. Disconnect the room host and observe host migration and subsequent turns.
 
-These are suggested checks, not a record of completed automated tests.
+These are suggested end-to-end checks. Focused automated validation tests can be run with Node.js (18 or newer):
+
+```bash
+node --test tests/validation.test.cjs
+```
 
 ## Current limitations
 
 - The browser is part of the trust boundary. Snapshot validation is not a complete authoritative anti-cheat system.
 - Multiplayer sessions depend on Realtime connectivity and active browser participants.
 - Game logic, rendering and networking are currently concentrated in one main JavaScript file.
-- Automated tests are not yet included.
+- Core snapshot and transition checks are tested; full browser and network regression tests are not yet automated.
 
 ## Author and assets
 

@@ -583,6 +583,7 @@ async function connectToRoom(code, host) {
       renderLiveBoard();
     })
     .on("broadcast", { event: "state-request" }, ({ payload }) => {
+      if (!payload || typeof payload !== "object") return;
       const requester = currentRoomPlayers().find((player) => player.playerId === payload.senderId);
       if (!isRoomHost || !operationStarted || !requester) return;
       const state = serializeBoardSnapshot();
@@ -590,18 +591,19 @@ async function connectToRoom(code, host) {
       else broadcastRoom("game-start", { revision: 0, state }).catch(() => {});
     })
     .on("broadcast", { event: "sync-reject" }, ({ payload }) => {
-      if (payload.targetId !== roomPlayerId) return;
+      if (!isFromHost(payload) || payload.targetId !== roomPlayerId) return;
       pendingMoveProposal = null;
       setGameMessage("Move was out of sync. The room restored the latest board state.");
     })
     .on("broadcast", { event: "game-state" }, ({ payload }) => {
+      if (!payload || typeof payload !== "object") return;
       const sender = currentRoomPlayers().find((player) => player.playerId === payload.senderId);
       if (payload.senderId === roomPlayerId || !sender) return;
 
       // Clients submit their move snapshot to the host. Only the player who owns
       // the current piece may advance it; the host assigns the shared revision.
       if (isRoomHost && !sender.host) {
-        if (!Number.isInteger(payload.revision) || payload.revision > boardRevision) {
+        if (!Number.isSafeInteger(payload.revision) || payload.revision < 0 || payload.revision > boardRevision) {
           broadcastRoom("sync-reject", { targetId: sender.playerId }).catch(() => {});
           if (boardState) sendCanonicalBoardSnapshot(true);
           return;
@@ -610,11 +612,8 @@ async function connectToRoom(code, host) {
           if (boardState) sendCanonicalBoardSnapshot(true);
           return;
         }
-        const actingPiece = boardState && nextActingPiece();
-        const pendingElimination = boardState?.eliminationPending;
-        const eliminatedTargets = pendingElimination ? payload.state?.police?.filter((piece) => piece.captured && piece.eliminatedBy === pendingElimination.crewId && !boardState.police.find((prior) => prior.id === piece.id)?.captured) : [];
-        const isEliminationChoice = Boolean(pendingElimination && pendingElimination.owner === sender.playerId && payload.state?.eliminationPending == null && eliminatedTargets?.length === 1);
-        if ((!isEliminationChoice && (!actingPiece || actingPiece.owner !== sender.playerId)) || !isValidBoardSnapshot(payload.state)) {
+        if (!boardState || !isValidBoardSnapshot(payload.state) ||
+            !isValidRemoteTransition(boardState, payload.state, sender.playerId)) {
           broadcastRoom("sync-reject", { targetId: sender.playerId }).catch(() => {});
           if (boardState) sendCanonicalBoardSnapshot(true);
           return;
@@ -628,8 +627,8 @@ async function connectToRoom(code, host) {
 
       // Everyone else accepts canonical snapshots only from the current host.
       if (!sender.host) return;
-      const forcedHostSync = Boolean(payload.force);
-      if (!Number.isInteger(payload.revision) || (!forcedHostSync && payload.revision <= boardRevision) || !applyBoardSnapshot(payload.state, payload.revision)) return;
+      const forcedHostSync = payload.force === true;
+      if (!Number.isSafeInteger(payload.revision) || payload.revision < 0 || (!forcedHostSync && payload.revision <= boardRevision) || !applyBoardSnapshot(payload.state, payload.revision)) return;
       if (pendingMoveProposal && payload.revision > pendingMoveProposal.revision) pendingMoveProposal = null;
       if (!operationStarted) { operationStarted = true; roomStarted = true; trackSelf().catch(() => {}); showScreen(playScreen); }
       else if (forcedHostSync && pendingMoveProposal) window.setTimeout(() => sendMoveProposal(pendingMoveProposal), 150);
@@ -926,13 +925,19 @@ function serializeBoardSnapshot() {
 function isValidBoardSnapshot(snapshot) {
   if (!snapshot || snapshot.size !== selectedBoardSize || ![7, 10, 12].includes(snapshot.size)) return false;
   if (!Array.isArray(snapshot.crew) || snapshot.crew.length !== selectedCrewCount || !Array.isArray(snapshot.police) || snapshot.police.length !== selectedPoliceCount) return false;
-  const ids = new Set();
+  const ids = new Set(), occupied = new Set();
   for (const [side, pieces] of [["crew", snapshot.crew], ["police", snapshot.police]]) {
     for (let index = 0; index < pieces.length; index += 1) {
       const piece = pieces[index];
       if (!piece || piece.id !== `${side}-${index + 1}` || !Number.isInteger(piece.row) || !Number.isInteger(piece.col) || piece.row < 0 || piece.col < 0 || piece.row >= snapshot.size || piece.col >= snapshot.size || typeof piece.owner !== "string" || typeof piece.captured !== "boolean") return false;
       if (side === "crew" && typeof piece.escaped !== "boolean") return false;
       if (side === "police" && (!Number.isInteger(piece.barricadesUsed) || piece.barricadesUsed < 0 || piece.barricadesUsed > 10 || !(piece.eliminatedBy === null || typeof piece.eliminatedBy === "string"))) return false;
+      if (piece.num !== index + 1 || typeof piece.name !== "string" || piece.name.length > 64 || piece.owner.length > 128) return false;
+      if (!piece.captured && !(side === "crew" && piece.escaped)) {
+        const position = piece.row + "," + piece.col;
+        if (occupied.has(position)) return false;
+        occupied.add(position);
+      }
       ids.add(piece.id);
     }
   }
@@ -943,8 +948,121 @@ function isValidBoardSnapshot(snapshot) {
   if (!snapshot.door || !Number.isInteger(snapshot.door.row) || !Number.isInteger(snapshot.door.col) || snapshot.door.row < 0 || snapshot.door.col < 0 || snapshot.door.row >= snapshot.size || snapshot.door.col >= snapshot.size || !["top", "right", "bottom", "left"].includes(snapshot.door.side)) return false;
   if (!Array.isArray(snapshot.walls) || snapshot.walls.length > snapshot.size * snapshot.size * 2 || snapshot.walls.some((edge) => typeof edge !== "string" || !/^\d+,\d+\|\d+,\d+$/.test(edge))) return false;
   if (!["crew", "police"].includes(snapshot.activeSide) || ![null, "crew", "police"].includes(snapshot.winner)) return false;
+  if (snapshot.phaseIds.some(id => !id.startsWith(snapshot.activeSide + "-"))) return false;
+  if (!outwardSides(snapshot.door.row, snapshot.door.col, snapshot.size).includes(snapshot.door.side)) return false;
+  if (new Set(snapshot.cash.map(c => c.row + "," + c.col)).size !== snapshot.cash.length ||
+      snapshot.cash.some(c => c.row === 0 || c.col === 0 || c.row === snapshot.size - 1 || c.col === snapshot.size - 1)) return false;
+  if (new Set(snapshot.walls).size !== snapshot.walls.length) return false;
+  for (const key of snapshot.walls) {
+    const [a, b] = key.split("|").map(cell => {
+      const [row, col] = cell.split(",").map(Number);
+      return { row, col };
+    });
+    if ([a, b].some(p => !Number.isInteger(p.row) || !Number.isInteger(p.col) ||
+        p.row < 0 || p.col < 0 || p.row >= snapshot.size || p.col >= snapshot.size) ||
+        Math.abs(a.row - b.row) + Math.abs(a.col - b.col) !== 1 || edgeKey(a, b) !== key) return false;
+  }
+  const seen = new Set(["0,0"]), queue = [{ row: 0, col: 0 }], walls = new Set(snapshot.walls);
+  for (let i = 0; i < queue.length; i++) {
+    const current = queue[i];
+    for (const [dr, dc] of [[-1,0],[1,0],[0,-1],[0,1]]) {
+      const next = { row: current.row + dr, col: current.col + dc }, key = next.row + "," + next.col;
+      if (next.row < 0 || next.col < 0 || next.row >= snapshot.size || next.col >= snapshot.size || seen.has(key) || walls.has(edgeKey(current, next))) continue;
+      seen.add(key); queue.push(next);
+    }
+  }
+  if (seen.size !== snapshot.size * snapshot.size) return false;
+  const crewAlive = snapshot.crew.some(p => !p.captured && !p.escaped);
+  const policeAlive = snapshot.police.some(p => !p.captured);
+  const expectedWinner = snapshot.crew.some(p => p.captured) ? "police" :
+    !snapshot.eliminationPending && (!crewAlive || !policeAlive) ? "crew" : null;
+  return snapshot.winner === expectedWinner;
+}
+
+// Host rejects ownership changes, illegal movement and unrelated mutations. The host
+// is still a participant, so this is defensive validation, not authoritative anti-cheat.
+function isValidRemoteTransition(previous, next, senderId) {
+  if (previous.winner || previous.size !== next.size) return false;
+  const pending = previous.eliminationPending;
+  const actor = pending ? previous.crew.find(p => p.id === pending.crewId) :
+    previous.phaseIds.map(id => previous[previous.activeSide].find(p => p.id === id))
+      .find(p => p && !p.captured && !p.escaped && !previous.actedIds.has(p.id));
+  if (!actor || actor.owner !== senderId) return false;
+  const actorSide = pending ? "crew" : previous.activeSide;
+  const after = next[actorSide].find(p => p.id === actor.id);
+  const samePosition = (a, b) => a.row === b.row && a.col === b.col;
+  const distance = (a, b) => Math.abs(a.row - b.row) + Math.abs(a.col - b.col);
+  const living = p => !p.captured && !p.escaped;
+  const oldWalls = new Set(previous.walls), newWalls = new Set(next.walls);
+  const addedWalls = [...newWalls].filter(w => !oldWalls.has(w));
+  const removedWalls = [...oldWalls].filter(w => !newWalls.has(w));
+  const clearedWalls = removedWalls.length === oldWalls.size && newWalls.size === 0;
+  if (removedWalls.length && !clearedWalls) return false;
+  if (removedWalls.length) {
+    // A complete clear is only legal when neither side has an available move.
+    const movable = ["crew", "police"].some(side => next[side].some(p => living(p) &&
+      [[-1,0],[1,0],[0,-1],[0,1]].some(([dr,dc]) => {
+        const target = { row: p.row + dr, col: p.col + dc };
+        return target.row >= 0 && target.col >= 0 && target.row < next.size && target.col < next.size &&
+          !oldWalls.has(edgeKey(p, target)) && !next[side].some(q => living(q) && samePosition(q, target));
+      })));
+    if (movable) return false;
+  }
+
+  let capturedCrew = null, eliminatedPolice = null;
+  const moved = !samePosition(actor, after);
+  const escaped = Boolean(!actor.escaped && after.escaped);
+  if (pending) {
+    if (moved || next.eliminationPending !== null || addedWalls.length) return false;
+    const targets = previous.police.filter((p, i) => !p.captured && next.police[i].captured &&
+      next.police[i].eliminatedBy === pending.crewId);
+    if (targets.length !== 1) return false;
+    eliminatedPolice = targets[0].id;
+  } else if (moved) {
+    if (distance(actor, after) !== 1 || oldWalls.has(edgeKey(actor, after)) || addedWalls.length) return false;
+    if (previous[actorSide].some(p => p.id !== actor.id && living(p) && samePosition(p, after))) return false;
+    const enemy = previous[actorSide === "crew" ? "police" : "crew"].find(p => living(p) && samePosition(p, after));
+    if (actorSide === "crew" && enemy) return false;
+    if (actorSide === "police" && enemy) capturedCrew = enemy.id;
+  } else if (actorSide === "crew" && after.captured && !actor.captured) {
+    if (!previous.police.some(p => living(p) && distance(actor, p) === 1 && !oldWalls.has(edgeKey(actor, p))) || addedWalls.length) return false;
+    capturedCrew = actor.id;
+  } else if (actorSide === "police" && addedWalls.length === 1 && actor.barricadesUsed < 10) {
+    // Board connectivity and canonical wall coordinates are checked by isValidBoardSnapshot.
+  } else return false;
+
+  const pickedCash = !pending && actorSide === "crew" && moved &&
+    previous.cash.some(c => samePosition(c, after));
+  if (!pickedCash && (JSON.stringify(previous.cash) !== JSON.stringify(next.cash) ||
+      !samePosition(previous.door, next.door) || previous.door.side !== next.door.side)) return false;
+  if (pickedCash && next.cash.length !== previous.cash.length) return false;
+  if (escaped !== Boolean(!pending && actorSide === "crew" && moved &&
+    !pickedCash && samePosition(after, previous.door))) return false;
+  if (!pending) {
+    const needsElimination = escaped && next.crew.some(living) && next.police.some(living);
+    if (needsElimination !== Boolean(next.eliminationPending)) return false;
+    if (needsElimination && (next.eliminationPending.crewId !== actor.id || next.eliminationPending.owner !== actor.owner)) return false;
+  }
+
+  for (const side of ["crew", "police"]) {
+    for (let i = 0; i < previous[side].length; i++) {
+      const p = previous[side][i], q = next[side][i];
+      if (p.id !== q.id || p.owner !== q.owner || p.name !== q.name || p.num !== q.num) return false;
+      if (p.id !== actor.id && !samePosition(p, q)) return false;
+      if (q.captured !== (p.captured || p.id === capturedCrew || p.id === eliminatedPolice)) return false;
+      if (side === "crew" && q.escaped !== (p.escaped || (p.id === actor.id && escaped))) return false;
+      if (side === "police") {
+        const extraWall = p.id === actor.id && addedWalls.length === 1 ? 1 : 0;
+        if (q.barricadesUsed !== p.barricadesUsed + extraWall) return false;
+        if (q.eliminatedBy !== (p.id === eliminatedPolice ? pending.crewId : p.eliminatedBy)) return false;
+      }
+    }
+  }
+  if (!pending && next.activeSide === previous.activeSide &&
+      previous.phaseIds.join(",") === next.phaseIds.join(",") && !next.actedIds.includes(actor.id)) return false;
   return true;
 }
+
 function applyBoardSnapshot(snapshot, revision = 0) {
   if (!isValidBoardSnapshot(snapshot)) return false;
   const priorPolice = boardState?.police || [];
