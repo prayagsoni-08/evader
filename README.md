@@ -4,6 +4,10 @@ A browser-based, turn-based strategy game in which two opposing teams compete on
 
 **[Play the game](https://evader.vercel.app)** · Built with HTML, CSS, vanilla JavaScript and Supabase Realtime.
 
+## Gameplay preview
+
+![Multiplayer game board during a live two-player match](docs/screenshots/multiplayer-board.png)
+
 ## Gameplay
 
 - Choose the heist crew or police, with configurable team sizes and board dimensions.
