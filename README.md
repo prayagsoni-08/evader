@@ -72,7 +72,11 @@ The project must support the Realtime Presence and Broadcast channels used by th
 evader/
 ├── index.html           # Screens, lobby, board and dialogs
 ├── style.css            # Layout and visual styling
-├── script.js            # Game rules, bots, UI and multiplayer state
+├── script.js            # UI, turn controller and multiplayer synchronization
+├── src/
+│   ├── board-rules.mjs  # Movement, pathfinding, bot scoring and validation
+│   └── room-crypto.mjs  # Password derivation and random room identifiers
+├── tests/               # Board rules, transitions and room crypto tests
 ├── supabase-config.js   # Browser-side Supabase configuration
 ├── assets/              # Game artwork
 ├── bellachao.m4a        # Background audio
@@ -87,7 +91,7 @@ evader/
 4. Check that both players see the same board after each turn.
 5. Disconnect the room host and observe host migration and subsequent turns.
 
-These are suggested end-to-end checks. Focused automated validation tests can be run with Node.js (18 or newer):
+These are suggested end-to-end checks. Automated tests import the actual modules and can be run with Node.js (22.13 or newer):
 
 ```bash
 node --test tests/validation.test.cjs
@@ -97,7 +101,7 @@ node --test tests/validation.test.cjs
 
 - The browser is part of the trust boundary. Snapshot validation is not a complete authoritative anti-cheat system.
 - Multiplayer sessions depend on Realtime connectivity and active browser participants.
-- Game logic, rendering and networking are currently concentrated in one main JavaScript file.
+- Rendering, turn orchestration and Realtime networking still share the main controller; board rules and room cryptography are separate modules.
 - Core snapshot and transition checks are tested; full browser and network regression tests are not yet automated.
 
 ## Author and assets

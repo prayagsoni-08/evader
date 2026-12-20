@@ -1,15 +1,9 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const vm = require("node:vm");
-const source = fs.readFileSync(require("node:path").join(__dirname, "..", "script.js"), "utf8");
-// Extract the browser-independent validators while the game's main file remains monolithic.
-const code = source.slice(source.indexOf("function isValidBoardSnapshot("), source.indexOf("function applyBoardSnapshot("));
-const ctx = vm.createContext({ selectedBoardSize: 7, selectedCrewCount: 1, selectedPoliceCount: 1,
-  edgeKey: (a,b) => [a.row+","+a.col,b.row+","+b.col].sort().join("|"),
-  outwardSides: (r,c,n) => [...(r===0?["top"]:[]),...(r===n-1?["bottom"]:[]),...(c===0?["left"]:[]),...(c===n-1?["right"]:[])] });
-vm.runInContext(code, ctx);
-const valid = ctx.isValidBoardSnapshot, transition = ctx.isValidRemoteTransition;
+const Board = require("../src/board-rules.mjs");
+const config = { boardSize: 7, crewCount: 1, policeCount: 1 };
+const valid = snapshot => Board.isValidBoardSnapshot(snapshot, config);
+const transition = Board.isValidRemoteTransition;
 const base = () => ({size:7,crew:[{id:"crew-1",num:1,name:"Crew",owner:"c",row:3,col:2,captured:false,escaped:false}],
   police:[{id:"police-1",num:1,name:"Police",owner:"p",row:3,col:5,captured:false,barricadesUsed:0,eliminatedBy:null}],
   cash:[{row:4,col:4}],door:{row:0,col:0,side:"top"},walls:[],activeSide:"crew",phaseIds:["crew-1"],actedIds:[],eliminationPending:null,winner:null});
@@ -56,7 +50,7 @@ test("accepts cash pickup and relocation but rejects unexplained relocation",()=
  assert.equal(transition(before(old),invalid,"c"),false);
 });
 test("accepts multi-player escape and subsequent target elimination",()=>{
- ctx.selectedCrewCount=2;ctx.selectedPoliceCount=2;
+ config.crewCount=2;config.policeCount=2;
  try {
  const old=base();old.crew[0].row=0;old.crew[0].col=1;
  old.crew.push({id:"crew-2",num:2,name:"Crew 2",owner:"c2",row:4,col:2,captured:false,escaped:false});
@@ -66,5 +60,26 @@ test("accepts multi-player escape and subsequent target elimination",()=>{
  assert.ok(valid(escaped));assert.ok(transition(before(old),escaped,"c"));
  const eliminated=structuredClone(escaped);eliminated.police[1].captured=true;eliminated.police[1].eliminatedBy="crew-1";eliminated.eliminationPending=null;
  assert.ok(valid(eliminated));assert.ok(transition(before(escaped),eliminated,"c"));
- } finally {ctx.selectedCrewCount=1;ctx.selectedPoliceCount=1;}
+ } finally {config.crewCount=1;config.policeCount=1;}
+});
+
+test("board movement and shortest paths use the supplied board", () => {
+ const board = before(base());
+ const piece = board.crew[0];
+ assert.equal(Board.legalMoves(board,piece,"crew").length,4);
+ board.walls.add(Board.edgeKey(piece,{row:2,col:2}));
+ assert.equal(Board.legalMoves(board,piece,"crew").length,3);
+ assert.equal(Board.pathDistance(board,piece,{row:2,col:2}),3);
+ assert.ok(Board.boardConnected(board));
+ assert.ok(Board.pathExists(board,piece,board.door));
+ assert.equal(Board.nextActingPiece(board).id,piece.id);
+});
+test("room secrets stay deterministic and purpose-separated", async () => {
+ const {deriveRoomSecret,legacyRoomSecret,randomString}=require("../src/room-crypto.mjs");
+ const secret=await deriveRoomSecret("salt","check","password");
+ assert.match(secret,/^[a-f0-9]{64}$/);
+ assert.equal(secret,await deriveRoomSecret("salt","check","password"));
+ assert.notEqual(secret,await deriveRoomSecret("salt","channel","password"));
+ assert.match(await legacyRoomSecret("salt","check","password"),/^[a-f0-9]{64}$/);
+ assert.match(randomString(12,"AB"),/^[AB]{12}$/);
 });
