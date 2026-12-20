@@ -1,0 +1,97 @@
+# Evader: The Cash Heist
+
+A browser-based, turn-based strategy game in which two opposing teams compete on a dynamic grid. Play against computer-controlled opponents or create a real-time multiplayer room with friends.
+
+**[Play the game](https://evader.vercel.app)** · Built with HTML, CSS, vanilla JavaScript and Supabase Realtime.
+
+## Gameplay
+
+- Choose the heist crew or police, with configurable team sizes and board dimensions.
+- Move one square at a time. The crew tries to reach the exit, while the police try to capture a crew member.
+- Collect cash to relocate the exit and cash positions.
+- Place barricades instead of moving a police piece; barricades must preserve board connectivity.
+- Play solo against heuristic computer opponents or join a multiplayer room using a room code.
+
+## Engineering highlights
+
+| Component | Implementation |
+| --- | --- |
+| Grid traversal | Breadth-first search (BFS) for reachability, connectivity and shortest-path distances |
+| Computer opponent | Legal-move enumeration and distance-based heuristic scoring |
+| Multiplayer lobby | Supabase Realtime Presence for room discovery and player presence |
+| State synchronization | Realtime Broadcast, host-coordinated board snapshots and revision tracking |
+| Host migration | Host re-election from remaining participants |
+| Room passwords | Web Crypto API and PBKDF2-based derivation for current password rooms |
+| Turn management | Sequential team actions, timeout handling and computer-controlled fallback |
+
+### Architecture
+
+```mermaid
+flowchart LR
+    UI[Browser UI] --> Logic[Board rules and turn state]
+    Logic <--> Bot[Heuristic opponent]
+    Logic <--> Sync[Room synchronization]
+    Sync <--> RT[Supabase Realtime]
+    RT <--> Peer[Other players]
+```
+
+The multiplayer implementation uses a participating browser as the room coordinator rather than a dedicated authoritative game server. Players exchange proposed and canonical board snapshots; the host checks turn ownership, revision numbers and snapshot structure before advancing the shared revision.
+
+## Run locally
+
+Requirements: Git, a modern browser and Python 3 (or any static HTTP server). Internet access is needed to load Supabase's client library and use online multiplayer.
+
+```bash
+git clone https://github.com/prayagsoni-08/evader.git
+cd evader
+python -m http.server 8000
+```
+
+Open `http://localhost:8000`. There is no package installation or build step.
+
+### Multiplayer configuration
+
+To use your own Supabase project, replace the project URL and browser-safe publishable key in `supabase-config.js`:
+
+```js
+window.EVADER_SUPABASE_CONFIG = {
+  url: "https://YOUR_PROJECT_REF.supabase.co",
+  publishableKey: "YOUR_PUBLISHABLE_KEY"
+};
+```
+
+The project must support the Realtime Presence and Broadcast channels used by the game. Review channel access and authorization before publicly deploying your own instance. Never place a secret or service-role key in browser code. Password-protected rooms require a secure browser context (HTTPS or localhost).
+
+## Repository structure
+
+```text
+evader/
+├── index.html           # Screens, lobby, board and dialogs
+├── style.css            # Layout and visual styling
+├── script.js            # Game rules, bots, UI and multiplayer state
+├── supabase-config.js   # Browser-side Supabase configuration
+├── assets/              # Game artwork
+├── bellachao.m4a        # Background audio
+└── click.mp3            # Interaction audio
+```
+
+## Manual verification
+
+1. Start a solo game and verify legal moves, capture, exit and turn transitions.
+2. Place a barricade and verify that disconnected board layouts are rejected.
+3. Open two browser sessions, create a room and join it from the second session.
+4. Check that both players see the same board after each turn.
+5. Disconnect the room host and observe host migration and subsequent turns.
+
+These are suggested checks, not a record of completed automated tests.
+
+## Current limitations
+
+- The browser is part of the trust boundary. Snapshot validation is not a complete authoritative anti-cheat system.
+- Multiplayer sessions depend on Realtime connectivity and active browser participants.
+- Game logic, rendering and networking are currently concentrated in one main JavaScript file.
+- Automated tests are not yet included.
+
+## Author and assets
+
+Developed by [Prayag Soni](https://github.com/prayagsoni-08) as a personal software engineering project. Third-party artwork and audio ownership and licensing have not been documented in this repository; their presence does not imply permission for redistribution.
