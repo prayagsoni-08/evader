@@ -80,9 +80,8 @@ evader/
 │   └── room-crypto.mjs  # Password derivation and random room identifiers
 ├── tests/               # Board rules, transitions and room crypto tests
 ├── supabase-config.js   # Browser-side Supabase configuration
-├── assets/              # Game artwork
-├── bellachao.m4a        # Background audio
-└── click.mp3            # Interaction audio
+├── assets/              # AI-generated game artwork and synthesized audio
+└── tools/generate_audio.py  # Reproducible original audio generator
 ```
 
 ## Manual verification
@@ -96,7 +95,7 @@ evader/
 These are suggested end-to-end checks. Automated tests import the actual modules and can be run with Node.js (22.13 or newer):
 
 ```bash
-node --test tests/validation.test.cjs
+node --test tests/*.test.cjs
 ```
 
 GitHub Actions runs JavaScript syntax checks and these tests on every push and pull request, using Node.js 24. No package installation or Supabase credentials are required.
@@ -110,4 +109,4 @@ GitHub Actions runs JavaScript syntax checks and these tests on every push and p
 
 ## Author and assets
 
-Developed by [Prayag Soni](https://github.com/prayagsoni-08) as a personal software engineering project. See [asset provenance and licensing](ASSET-LICENSES.md) for verified dependency licenses and unresolved media rights.
+Developed by [Prayag Soni](https://github.com/prayagsoni-08) as a personal software engineering project. See [asset provenance and licensing](ASSET-LICENSES.md) for verified dependency licenses and the game's independent artwork and synthesized soundtrack. Evader is not affiliated with any entertainment franchise.

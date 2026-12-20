@@ -216,7 +216,7 @@ button { cursor: pointer; }
   position: absolute;
   inset: 0;
   z-index: -2;
-  background: var(--ink) url("assets/page1.png") center 28% / cover no-repeat;
+  background: var(--ink) url("assets/vault.webp") center 28% / cover no-repeat;
 }
 .shade {
   position: absolute;
@@ -294,7 +294,7 @@ html[data-sound="on"] .sound-toggle { border-color: var(--red); color: var(--red
 /* ---------- Choose your side ---------- */
 .crew-screen {
   min-height: 100svh;
-  background: var(--ink) url("assets/page2.jpg") center top / cover no-repeat;
+  background: var(--ink) url("assets/vault.webp") center top / cover no-repeat;
 }
 .crew-panel {
   display: flex;
@@ -457,7 +457,7 @@ html[data-sound="on"] .sound-toggle { border-color: var(--red); color: var(--red
   display: flex;
   flex-direction: column;
   min-height: 100svh;
-  background: var(--ink) url("assets/page2.jpg") center top / cover no-repeat;
+  background: var(--ink) url("assets/vault.webp") center top / cover no-repeat;
 }
 .briefing-layout { flex: 1; display: flex; }
 .mission-panel {
@@ -699,7 +699,7 @@ html[data-sound="on"] .sound-toggle { border-color: var(--red); color: var(--red
 }
 .dialog-close:hover { border-color: var(--paper); }
 
-.about-image { min-height: 22rem; background: var(--ink) url("assets/professor-poster.jpg") center top / cover no-repeat; }
+.about-image { min-height: 22rem; background: var(--ink) url("assets/crew-win.webp") left center / cover no-repeat; }
 .about-copy { display: flex; flex-direction: column; align-items: flex-start; gap: 1rem; padding: 2.5rem 2rem; }
 .dialog-kicker { color: var(--red-hot); font-family: var(--font-display); font-size: 1.05rem; font-weight: 800; letter-spacing: 0.18em; }
 .about-copy h2 { font-size: clamp(2.4rem, 6vw, 3.6rem); }
@@ -714,7 +714,7 @@ html[data-sound="on"] .sound-toggle { border-color: var(--red); color: var(--red
 }
 
 @media (max-width: 46rem) {
-  .landing .backdrop { background-image: url("assets/page1.png"); background-position: center 20%; }
+  .landing .backdrop { background-image: url("assets/vault.webp"); background-position: center 20%; }
   .crew-screen, .game-screen { background-position: center 38%; }
   .shade {
     background:
@@ -989,13 +989,13 @@ h1, h2 { text-shadow: 0 0 30px rgba(216, 35, 27, 0.35); }
 /* page2 behind: who's playing, mode, side, create, join, mission brief */
 .crew-screen, .game-screen {
   background-color: #000;
-  background-image: linear-gradient(90deg, rgba(0, 0, 0, 0.65) 0%, rgba(0, 0, 0, 0.25) 45%, rgba(0, 0, 0, 0) 70%), url("assets/page2.jpg");
+  background-image: linear-gradient(90deg, rgba(0, 0, 0, 0.65) 0%, rgba(0, 0, 0, 0.25) 45%, rgba(0, 0, 0, 0) 70%), url("assets/vault.webp");
   background-size: 100% 100%, cover;
   background-position: 0 0, center bottom;
   background-repeat: no-repeat;
 }
 @media (max-width: 46rem) {
-  .crew-screen, .game-screen { background-image: url("assets/page2.jpg"); background-size: cover; background-position: center bottom; }
+  .crew-screen, .game-screen { background-image: url("assets/vault.webp"); background-size: cover; background-position: center bottom; }
 }
 
 /* no red divider line */

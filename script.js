@@ -35,11 +35,11 @@ let roomStarted = false;
 let operationStarted = false;
 
 // ---------- Audio: looping background track + click sound ----------
-const bgMusic = new Audio("bellachao.m4a");
+const bgMusic = new Audio("assets/heist-theme.mp3");
 bgMusic.loop = true;
 bgMusic.volume = 0.5;
 bgMusic.preload = "auto";
-const clickSound = new Audio("click.mp3");
+const clickSound = new Audio("assets/ui-click.mp3");
 clickSound.preload = "auto";
 clickSound.volume = 0.7;
 
@@ -1089,7 +1089,7 @@ function showVictoryScreen() {
   if (!boardState.winner) return;
   const crewWon = boardState.winner === "crew", mySide = selectedHumanSide(), iWon = boardState.winner === mySide;
   const art = document.getElementById("victory-art");
-  art.style.backgroundImage = `url("assets/${crewWon ? "crewvictory.png" : "policevictory.png"}")`;
+  art.style.backgroundImage = `url("assets/${crewWon ? "crew-win.webp" : "police-win.webp"}")`;
   art.setAttribute("aria-label", crewWon ? "The heist crew celebrates their escape" : "The police have stopped the heist crew");
   const sideName = mySide === "crew" ? "CREW" : "POLICE";
   document.getElementById("victory-title").innerHTML = `${sideName}<br><span>${iWon ? "WINS" : "LOSES"}</span>`;
